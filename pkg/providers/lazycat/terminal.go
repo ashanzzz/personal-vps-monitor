@@ -160,6 +160,24 @@ func (c *Client) dialTerminalWS(ctx context.Context, instanceID string, handshak
 		if resp != nil && resp.Body != nil {
 			_ = resp.Body.Close()
 		}
+		// 出口代理实测 7s 起步，单次握手偶发 context deadline；同一代理重试比切换候选更有效
+		if ctx.Err() == nil {
+			for attempt := 1; attempt <= 2; attempt++ {
+				select {
+				case <-ctx.Done():
+					return nil, lastErr
+				case <-time.After(time.Duration(attempt) * 1500 * time.Millisecond):
+				}
+				conn, resp, err = dialer.DialContext(ctx, upstreamURL, headers)
+				if err == nil {
+					return conn, nil
+				}
+				lastErr = formatWSDialError(err, resp, pURL)
+				if resp != nil && resp.Body != nil {
+					_ = resp.Body.Close()
+				}
+			}
+		}
 	}
 	return nil, lastErr
 }
@@ -179,8 +197,8 @@ func (c *Client) ProxyTerminalWebSocket(w http.ResponseWriter, r *http.Request, 
 	defer clientConn.Close()
 
 	// 2. Setup Upstream Dialer (脱离短请求 timeout，使用独立拨号超时)
-	dialCtx, dialCancel := context.WithTimeout(context.Background(), 15*time.Second)
-	upstreamConn, err := c.dialTerminalWS(dialCtx, instanceID, 15*time.Second)
+	dialCtx, dialCancel := context.WithTimeout(context.Background(), 40*time.Second)
+	upstreamConn, err := c.dialTerminalWS(dialCtx, instanceID, 30*time.Second)
 	dialCancel()
 	if err != nil {
 		errMsg := err.Error()
@@ -344,12 +362,13 @@ func (c *Client) ExecTerminalCommandWithResult(ctx context.Context, instanceID, 
 	}
 
 	startTime := time.Now()
-	dialTimeout := 10 * time.Second
-	if timeout < dialTimeout {
-		dialTimeout = timeout
-	}
+	// 出口代理实测 7s 起步，握手给 30s；ctx 有更早的 deadline 时以其为准
+	dialTimeout := 30 * time.Second
 
-	conn, err := c.dialTerminalWS(ctx, instanceID, dialTimeout)
+	// 兜住总拨号预算：即使同一代理重试两次，也不会把 API 的 120s 预算全吃光
+	dialCtx, dialCancel := context.WithTimeout(ctx, 40*time.Second)
+	conn, err := c.dialTerminalWS(dialCtx, instanceID, dialTimeout)
+	dialCancel()
 	if err != nil {
 		return nil, err
 	}
