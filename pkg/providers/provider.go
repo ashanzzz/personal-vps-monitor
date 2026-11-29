@@ -17,24 +17,27 @@ var (
 
 // Instance 统一实例数据结构
 type Instance struct {
-	ProviderID   string  `json:"provider_id"`
-	ID           string  `json:"id"`
-	Name         string  `json:"name"`
-	IP           string  `json:"ip"`
-	IPv4         string  `json:"ipv4,omitempty"`
-	IPv6         string  `json:"ipv6,omitempty"`
-	SSHUser      string  `json:"ssh_user,omitempty"`
-	SSHPassword  string  `json:"ssh_password,omitempty"` // 仅内部拨号使用；HTTP 列表接口一律脱敏为空
-	SSHPort      int     `json:"ssh_port,omitempty"`
-	HasPassword  bool    `json:"has_password,omitempty"` // 该实例是否已持久化 SSH/Root 密码 (供前端提示)
-	Status       string  `json:"status"`
-	Region       string  `json:"region"`
-	Category     string  `json:"category,omitempty"` // 例如: "全球家宽" / "固定出口"
-	CPU          string  `json:"cpu,omitempty"`      // CPU 配置 (如 "1核")
-	Memory       string  `json:"memory,omitempty"`   // 内存配置 (如 "1024 MB")
-	TrafficUsed      string  `json:"traffic_used,omitempty"`       // 已用流量 (如 "363.20 GB")
-	TrafficTotal     string  `json:"traffic_total,omitempty"`      // 总流量配额 (如 "1000 GB")
-	TrafficPercent   float64 `json:"traffic_percent,omitempty"`    // 使用百分比 (0.0 ~ 100.0)
+	ProviderID        string  `json:"provider_id"`
+	ID                string  `json:"id"`
+	Name              string  `json:"name"`
+	IP                string  `json:"ip"`
+	IPv4              string  `json:"ipv4,omitempty"`
+	IPv6              string  `json:"ipv6,omitempty"`
+	SSHUser           string  `json:"ssh_user,omitempty"`
+	SSHPassword       string  `json:"ssh_password,omitempty"` // 仅内部拨号使用；HTTP 列表接口一律脱敏为空
+	SSHPort           int     `json:"ssh_port,omitempty"`
+	HasPassword       bool    `json:"has_password,omitempty"` // 该实例是否已持久化 SSH/Root 密码 (供前端提示)
+	Status            string  `json:"status"`
+	Region            string  `json:"region"`
+	Category          string  `json:"category,omitempty"`            // 例如: "全球家宽" / "固定出口"
+	Package           string  `json:"package,omitempty"`             // 套餐名，权威分类依据（如 "Global Basic" / "HKG-Premium Basic"）
+	Plan              string  `json:"plan,omitempty"`                // 方案名（如 "HKG-Premium Basic"）
+	Node              string  `json:"node,omitempty"`                // 宿主节点（如 "HKG-3" / "Global-JP-Entrance"）
+	CPU               string  `json:"cpu,omitempty"`                 // CPU 配置 (如 "1核")
+	Memory            string  `json:"memory,omitempty"`              // 内存配置 (如 "1024 MB")
+	TrafficUsed       string  `json:"traffic_used,omitempty"`        // 已用流量 (如 "363.20 GB")
+	TrafficTotal      string  `json:"traffic_total,omitempty"`       // 总流量配额 (如 "1000 GB")
+	TrafficPercent    float64 `json:"traffic_percent,omitempty"`     // 使用百分比 (0.0 ~ 100.0)
 	TrafficResetDate  string  `json:"traffic_reset_date,omitempty"`  // 流量重置日
 	TrafficResetPrice float64 `json:"traffic_reset_price,omitempty"` // 流量重置费用 (¥)
 	AutoReset         bool    `json:"auto_reset,omitempty"`          // 是否开启自动重置流量
@@ -44,13 +47,13 @@ type Instance struct {
 	Cycle             int     `json:"cycle,omitempty"`               // 计费周期月数 (例如 1:月付, 12:年付)
 	CycleName         string  `json:"cycle_name,omitempty"`          // 周期人类可读标签: "月付", "年付", "季付", "半年付"
 	MonthlyPrice      float64 `json:"monthly_price,omitempty"`       // 归一化等效月供 (¥/月)
-	AutoRenew        bool    `json:"auto_renew,omitempty"`         // 是否开启自动续费
-	PortCount        int     `json:"port_count,omitempty"`
-	PortLimit        int     `json:"port_limit,omitempty"`
-	ExpireDate       string  `json:"expire_date,omitempty"`
-	IsStale          bool    `json:"is_stale,omitempty"`           // 是否为缓存陈旧数据 (登录失效时为 true)
-	StaleReason      string  `json:"stale_reason,omitempty"`       // 陈旧原因 (如: "Token 失效 / 密码错误")
-	LastSyncedAt     string  `json:"last_synced_at,omitempty"`     // 最近同步时间戳
+	AutoRenew         bool    `json:"auto_renew,omitempty"`          // 是否开启自动续费
+	PortCount         int     `json:"port_count,omitempty"`
+	PortLimit         int     `json:"port_limit,omitempty"`
+	ExpireDate        string  `json:"expire_date,omitempty"`
+	IsStale           bool    `json:"is_stale,omitempty"`       // 是否为缓存陈旧数据 (登录失效时为 true)
+	StaleReason       string  `json:"stale_reason,omitempty"`   // 陈旧原因 (如: "Token 失效 / 密码错误")
+	LastSyncedAt      string  `json:"last_synced_at,omitempty"` // 最近同步时间戳
 }
 
 // PortMapping 统一端口映射数据结构
@@ -79,12 +82,12 @@ type MarketItem struct {
 	Price           float64 `json:"price"`
 	RenewalPrice    float64 `json:"renewal_price,omitempty"`
 	DiscountPercent float64 `json:"discount_percent,omitempty"`
-	ResetPrice      float64 `json:"reset_price,omitempty"`       // 流量重置费用 (¥)
-	PlatformFee     float64 `json:"platform_fee,omitempty"`      // 平台交易/过户手续费 (¥)
-	FlowUsed        string  `json:"flow_used,omitempty"`         // 已使用流量配额 (如 "7.7 GB / 1500 GB")
-	Cycle           int     `json:"cycle,omitempty"`             // 计费周期 (月数，例如 1:月付, 12:年付)
-	CycleName       string  `json:"cycle_name,omitempty"`        // 周期人类可读标签: "月付", "年付", "季付", "半年付"
-	MonthlyPrice    float64 `json:"monthly_price,omitempty"`     // 归一化等效月租 (¥/月)
+	ResetPrice      float64 `json:"reset_price,omitempty"`   // 流量重置费用 (¥)
+	PlatformFee     float64 `json:"platform_fee,omitempty"`  // 平台交易/过户手续费 (¥)
+	FlowUsed        string  `json:"flow_used,omitempty"`     // 已使用流量配额 (如 "7.7 GB / 1500 GB")
+	Cycle           int     `json:"cycle,omitempty"`         // 计费周期 (月数，例如 1:月付, 12:年付)
+	CycleName       string  `json:"cycle_name,omitempty"`    // 周期人类可读标签: "月付", "年付", "季付", "半年付"
+	MonthlyPrice    float64 `json:"monthly_price,omitempty"` // 归一化等效月租 (¥/月)
 	SellerUsername  string  `json:"seller_username,omitempty"`
 	SellerUserID    int     `json:"seller_user_id,omitempty"`
 	Location        string  `json:"location"`
@@ -92,14 +95,14 @@ type MarketItem struct {
 	Bandwidth       string  `json:"bandwidth,omitempty"`
 	PortLimit       int     `json:"port_limit,omitempty"`
 	ConfigDesc      string  `json:"config_desc,omitempty"`
-	CPU             string  `json:"cpu,omitempty"`               // CPU 核心 (如 "1C" 或 "1核")
-	Memory          string  `json:"memory,omitempty"`            // 内存大小 (如 "1024M" 或 "1024 MB")
-	Disk            string  `json:"disk,omitempty"`              // 磁盘空间 (如 "10G" 或 "5 GB")
-	TrafficTotal    string  `json:"traffic_total,omitempty"`     // 月流量总配额 (如 "1000G" 或 "1500 GB")
-	Detail          string  `json:"detail,omitempty"`           // IP 状态 / 挂单备注 (如 "[IP正常]")
-	IPCheckDetail   string  `json:"ip_check_detail,omitempty"`   // 三网延迟测试详情
-	DueTime         string  `json:"due_time,omitempty"`          // 到期时间
-	SLA             string  `json:"sla,omitempty"`               // 在线保证率 (如 "99.9%")
+	CPU             string  `json:"cpu,omitempty"`             // CPU 核心 (如 "1C" 或 "1核")
+	Memory          string  `json:"memory,omitempty"`          // 内存大小 (如 "1024M" 或 "1024 MB")
+	Disk            string  `json:"disk,omitempty"`            // 磁盘空间 (如 "10G" 或 "5 GB")
+	TrafficTotal    string  `json:"traffic_total,omitempty"`   // 月流量总配额 (如 "1000G" 或 "1500 GB")
+	Detail          string  `json:"detail,omitempty"`          // IP 状态 / 挂单备注 (如 "[IP正常]")
+	IPCheckDetail   string  `json:"ip_check_detail,omitempty"` // 三网延迟测试详情
+	DueTime         string  `json:"due_time,omitempty"`        // 到期时间
+	SLA             string  `json:"sla,omitempty"`             // 在线保证率 (如 "99.9%")
 	CreatedAt       string  `json:"created_at,omitempty"`
 	CanBuy          bool    `json:"can_buy"`
 	MarketType      string  `json:"market_type,omitempty"`  // "secondhand" or "new_stock"
@@ -227,4 +230,3 @@ func FormatCycle(cycle int, renewalPrice float64) (cycleMonths int, cycleName st
 	}
 	return
 }
-

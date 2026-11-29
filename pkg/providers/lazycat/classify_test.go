@@ -49,3 +49,22 @@ func TestDetectLazyCatRegion_HKG3(t *testing.T) {
 		t.Fatalf("region = %q, want 香港", got)
 	}
 }
+
+// 权威识别：按套餐/方案，而不是实例名或分类标签。
+func TestIsResidential_ByPackageAndPlan(t *testing.T) {
+	cases := []struct {
+		pkg, plan, name string
+		want            bool
+	}{
+		{"Global Basic", "Global Basic", "0.1折 全球家宽 大杯02", true},    // 11433 家宽
+		{"HKG-Premium 3", "HKG-Premium Basic", "HKG3大杯0.1折", false}, // 10919 线路机
+		{"HKG-Premium 3", "HKG-Premium Basic", "HKG 0.1折", false},   // 10674 线路机
+		{"", "Global Basic", "任意名字", true},
+		{"", "HKG-Premium Basic", "全球家宽 大杯02", false}, // 方案是权威，名字带家宽也不改判
+	}
+	for _, c := range cases {
+		if got := isResidential(c.pkg, c.plan, c.name); got != c.want {
+			t.Errorf("isResidential(%q,%q,%q)=%v want %v", c.pkg, c.plan, c.name, got, c.want)
+		}
+	}
+}

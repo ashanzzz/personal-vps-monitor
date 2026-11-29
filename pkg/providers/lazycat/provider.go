@@ -183,6 +183,11 @@ func (p *LazyCatProvider) enrichInstance(ctx context.Context, item InstanceListI
 	}
 	region := detectLazyCatRegion(countryCode, pkgName, planName, item.Name, rawRegion)
 
+	nodeName := ""
+	if hostInfo != nil {
+		nodeName = hostInfo.Name
+	}
+
 	category := "固定出口"
 	if isResidential(pkgName, planName, item.Name) {
 		category = "全球家宽"
@@ -253,6 +258,9 @@ func (p *LazyCatProvider) enrichInstance(ctx context.Context, item InstanceListI
 		Status:            item.Status,
 		Region:            region,
 		Category:          category,
+		Package:           pkgName,
+		Plan:              planName,
+		Node:              nodeName,
 		CPU:               cpuStr,
 		Memory:            memStr,
 		TrafficUsed:       trafficUsed,
@@ -300,9 +308,25 @@ func detectLazyCatRegion(countryCode, pkg, plan, name, rawRegion string) string 
 	}
 }
 
+// isResidential 判断懒猫云实例是否属于「全球家宽」多出口网关。
+//
+// 权威依据是套餐/方案（packageName / planName），不是实例名里的营销词：
+//   - Global Basic / Global Residential ...   -> 家宽
+//   - HKG-Premium Basic / *-Premium ...        -> 固定出口线路机
+//
+// 实测：11433 套餐 Global Basic（家宽网关）；10919/10674 套餐 HKG-Premium 3 +
+// 方案 HKG-Premium Basic（香港固定出口线路机）。后者名字里带「大杯」也不影响判定。
 func isResidential(pkg, plan, name string) bool {
-	combined := strings.ToLower(pkg + " " + plan + " " + name)
-	return strings.Contains(combined, "residential") || strings.Contains(combined, "家宽") || strings.Contains(combined, "global")
+	combined := strings.ToLower(strings.TrimSpace(pkg + " " + plan))
+	if strings.Contains(combined, "premium") {
+		return false
+	}
+	if strings.Contains(combined, "global") || strings.Contains(combined, "residential") || strings.Contains(combined, "家宽") {
+		return true
+	}
+	// 套餐/方案缺失时才看名字兜底
+	n := strings.ToLower(name)
+	return strings.Contains(n, "家宽") || strings.Contains(n, "residential") || strings.Contains(n, "global")
 }
 
 // ListPortMappings 端口映射查询
