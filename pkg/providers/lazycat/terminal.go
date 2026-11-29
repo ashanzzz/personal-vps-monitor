@@ -31,9 +31,31 @@ var upgrader = websocket.Upgrader{
 
 // TerminalExecResult 终端命令执行结构化结果
 type TerminalExecResult struct {
-	Output     string `json:"output"`
-	ExitCode   int    `json:"exit_code"`
-	DurationMs int64  `json:"duration_ms"`
+	Output      string `json:"output"`
+	ExitCode    int    `json:"exit_code"`
+	DurationMs  int64  `json:"duration_ms"`
+	TOSAccepted bool   `json:"tos_accepted,omitempty"`
+}
+
+// isTOSPrompt 判断 PTY 首屏是否停在「服务条款确认」交互提示上。
+// 不同批次实例的措辞略有差异：有的输出「请输入 (Yes/No):」，
+// 有的先打印「服务条款确认 Required」再给出同样的问题。
+func isTOSPrompt(cleaned string) bool {
+	if strings.Contains(cleaned, "(Yes/No)") || strings.Contains(cleaned, "(yes/no)") {
+		return true
+	}
+	lower := strings.ToLower(cleaned)
+	return strings.Contains(cleaned, "服务条款") && strings.Contains(lower, "yes")
+}
+
+// tosAutoAcceptEnabled 自动确认开关。默认开启；置 0/false/off/no 可关闭，
+// 关闭后遇到首登确认会直接在错误里提示人工处理。
+func tosAutoAcceptEnabled() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("LAZYCAT_AUTO_ACCEPT_TOS"))) {
+	case "0", "false", "off", "no":
+		return false
+	}
+	return true
 }
 
 var ansiEscapeRegex = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]`)
@@ -94,8 +116,25 @@ func formatWSDialError(err error, resp *http.Response, proxyURL string) error {
 	return fmt.Errorf("failed to dial upstream lazycat terminal (HTTP %d, proxy=%s): %v %s", resp.StatusCode, proxyURL, err, snippet)
 }
 
+// terminalWSURL 构造上游终端 WebSocket 地址。
+// 默认走官方控制台；设置 LAZYCAT_TERMINAL_WS_BASE（如 http://127.0.0.1:18080）
+// 可指向自建镜像或测试桩，便于验证 PTY 交互而不触达生产。
+func (c *Client) terminalWSURL(instanceID string) string {
+	base := strings.TrimSpace(os.Getenv("LAZYCAT_TERMINAL_WS_BASE"))
+	if base == "" {
+		base = "https://dash.lazycat.wiki"
+	}
+	if strings.HasPrefix(base, "https://") {
+		base = "wss://" + strings.TrimPrefix(base, "https://")
+	} else if strings.HasPrefix(base, "http://") {
+		base = "ws://" + strings.TrimPrefix(base, "http://")
+	}
+	base = strings.TrimRight(base, "/")
+	return fmt.Sprintf("%s/api/ws/instances/%s/terminal?token=%s", base, instanceID, url.QueryEscape(c.token))
+}
+
 func (c *Client) dialTerminalWS(ctx context.Context, instanceID string, handshakeTimeout time.Duration) (*websocket.Conn, error) {
-	upstreamURL := fmt.Sprintf("wss://dash.lazycat.wiki/api/ws/instances/%s/terminal?token=%s", instanceID, url.QueryEscape(c.token))
+	upstreamURL := c.terminalWSURL(instanceID)
 	headers := http.Header{}
 	headers.Set("Origin", "https://dash.lazycat.wiki")
 	headers.Set("Referer", "https://dash.lazycat.wiki/")
@@ -365,6 +404,9 @@ func (c *Client) ExecTerminalCommandWithResult(ctx context.Context, instanceID, 
 	}()
 
 	var motdBuf strings.Builder
+	// 首次登录的服务条款确认：自动回 Yes，然后继续吸收 shell 首屏，最后照常下发指令。
+	// 只对这一个交互提示做自动应答，不碰其它任何 stdin。
+	tosAcceptedCount := 0
 motdLoop:
 	for {
 		select {
@@ -390,8 +432,22 @@ motdLoop:
 			if len(m.data) > 0 {
 				motdBuf.Write(m.data)
 				cleanedMOTD := stripANSI(motdBuf.String())
-				if strings.Contains(cleanedMOTD, "请输入 (Yes/No):") || strings.Contains(cleanedMOTD, "服务条款确认") {
-					return nil, fmt.Errorf("实例 %s 尚未完成首次登录服务条款确认，请先在 WebShell 中输入 Yes 确认后再执行自动化指令", instanceID)
+				if isTOSPrompt(cleanedMOTD) {
+					if !tosAutoAcceptEnabled() {
+						return nil, fmt.Errorf("实例 %s 尚未完成首次登录服务条款确认，请先在 WebShell 中输入 Yes 确认后再执行自动化指令（LAZYCAT_AUTO_ACCEPT_TOS 已关闭）", instanceID)
+					}
+					if tosAcceptedCount >= 2 {
+						return nil, fmt.Errorf("实例 %s 服务条款自动确认未生效（已尝试 %d 次），当前终端输出: %s", instanceID, tosAcceptedCount, strings.TrimSpace(cleanedMOTD))
+					}
+					tosAcceptedCount++
+					// PTY 里回车必须用 \r，用 \n 在部分终端不会提交当前行
+					if err := conn.WriteMessage(websocket.TextMessage, []byte("Yes\r")); err != nil {
+						return nil, fmt.Errorf("实例 %s 服务条款自动确认写入失败: %w", instanceID, err)
+					}
+					// 清空已匹配的横幅，避免同一段文本让循环反复命中
+					motdBuf.Reset()
+					resetSettle(1500 * time.Millisecond)
+					continue
 				}
 				resetSettle(350 * time.Millisecond)
 			}
@@ -418,9 +474,10 @@ motdLoop:
 			out, code, ok := parseSentinelOutput(buf.String(), markerID)
 			if ok {
 				return &TerminalExecResult{
-					Output:     out,
-					ExitCode:   code,
-					DurationMs: time.Since(startTime).Milliseconds(),
+					Output:      out,
+					ExitCode:    code,
+					TOSAccepted: tosAcceptedCount > 0,
+					DurationMs:  time.Since(startTime).Milliseconds(),
 				}, nil
 			}
 			return nil, fmt.Errorf("terminal exec timeout after %s, partial output: %s", timeout, strings.TrimSpace(stripANSI(buf.String())))
@@ -429,9 +486,10 @@ motdLoop:
 				out, code, parsedOK := parseSentinelOutput(buf.String(), markerID)
 				if parsedOK {
 					return &TerminalExecResult{
-						Output:     out,
-						ExitCode:   code,
-						DurationMs: time.Since(startTime).Milliseconds(),
+						Output:      out,
+						ExitCode:    code,
+						TOSAccepted: tosAcceptedCount > 0,
+						DurationMs:  time.Since(startTime).Milliseconds(),
 					}, nil
 				}
 				if m.err != nil {
@@ -442,9 +500,10 @@ motdLoop:
 			buf.Write(m.data)
 			if out, code, parsedOK := parseSentinelOutput(buf.String(), markerID); parsedOK {
 				return &TerminalExecResult{
-					Output:     out,
-					ExitCode:   code,
-					DurationMs: time.Since(startTime).Milliseconds(),
+					Output:      out,
+					ExitCode:    code,
+					TOSAccepted: tosAcceptedCount > 0,
+					DurationMs:  time.Since(startTime).Milliseconds(),
 				}, nil
 			}
 		}
