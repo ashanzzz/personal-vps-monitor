@@ -2,6 +2,17 @@
 
 本项目遵循语义化版本。日期为发布日。
 
+## v2.0.1
+
+修复懒猫云家宽出口订阅静默失效（`uri_links` / `clash_yaml` / `singbox_json` 全为空）。
+
+### 修复
+- **终端 MOTD 等待逻辑过早下发指令**：`ExecTerminalCommandWithResult` 原来只用 2200ms 总兜底 + 350ms 静默判定结束 MOTD 吸收。LazyCat Alpine 实例的首屏横幅 + OS 信息分片到达，实测超过 2s，间隔也常超过 350ms，导致命令在 shell 提示符出现前被写入并被初始化流程吞掉，`cat credentials.json` 拿不到输出，最终 `uri_links` 为空。
+  现在增加 `looksLikeShellPrompt` 检测：MOTD 尾部出现 `#` / `$` / `>` 提示符后只等 250ms 就下发指令；总兜底从 2200ms 放宽到 6000ms。
+
+### 影响
+- `/api/lazycat/egress-subscriptions` 恢复返回完整 VLESS Reality 链接，vpn-probe 的动态家宽源不再依赖本地缓存兜底。
+
 ## v0.12.0
 
 懒猫云实例销毁类接口全面封禁（用户铁律）。
