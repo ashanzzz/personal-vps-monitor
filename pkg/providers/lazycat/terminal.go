@@ -48,6 +48,20 @@ func isTOSPrompt(cleaned string) bool {
 	return strings.Contains(cleaned, "服务条款") && strings.Contains(lower, "yes")
 }
 
+// looksLikeShellPrompt 判断 MOTD 尾部是否已经出现 shell 提示符（root@host:~# / $ / >）。
+// 只有确认提示符已就绪才下发命令，否则命令会被 shell 初始化流程吞掉。
+func looksLikeShellPrompt(cleaned string) bool {
+	trimmed := strings.TrimRight(cleaned, " \t\r\n")
+	if trimmed == "" {
+		return false
+	}
+	switch trimmed[len(trimmed)-1] {
+	case '#', '$', '>':
+		return true
+	}
+	return false
+}
+
 // tosAutoAcceptEnabled 自动确认开关。默认开启；置 0/false/off/no 可关闭，
 // 关闭后遇到首登确认会直接在错误里提示人工处理。
 func tosAutoAcceptEnabled() bool {
@@ -397,8 +411,11 @@ func (c *Client) ExecTerminalCommandWithResult(ctx context.Context, instanceID, 
 		}
 	}()
 
-	// 2. 等待 PTY 会话就绪并吸纳初始欢迎横幅 (MOTD)，避免命令与初始化输出竞争
-	motdMaxTimer := time.NewTimer(2200 * time.Millisecond)
+	// 2. 等待 PTY 会话就绪并吸纳初始欢迎横幅 (MOTD)，避免命令与初始化输出竞争。
+	// MOTD 分片到达的间隔可能超过 350ms（Alpine/LazyCat 横幅 + OS 信息实测超过 2s），
+	// 单靠静默计时会提前下发指令，命令在 shell 提示符出现前被丢弃。
+	// 这里同时用「看到 shell 提示符」和 6s 总兜底两个条件。
+	motdMaxTimer := time.NewTimer(6 * time.Second)
 	defer motdMaxTimer.Stop()
 	var settleTimer *time.Timer
 	var settleCh <-chan time.Time
@@ -466,6 +483,11 @@ motdLoop:
 					// 清空已匹配的横幅，避免同一段文本让循环反复命中
 					motdBuf.Reset()
 					resetSettle(1500 * time.Millisecond)
+					continue
+				}
+				if looksLikeShellPrompt(cleanedMOTD) {
+					// 提示符已出现，短暂确认没有后续 MOTD 后立即下发指令
+					resetSettle(250 * time.Millisecond)
 					continue
 				}
 				resetSettle(350 * time.Millisecond)
