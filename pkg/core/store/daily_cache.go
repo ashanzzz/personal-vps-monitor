@@ -125,6 +125,70 @@ func UpdateProviderInstancesInCache(providerID string, newInsts []providers.Inst
 	return SaveDailyCache(cache)
 }
 
+// UpdateInstanceInDailyCache 按 provider+id 原地刷新单个实例的端口与元数据（解决日间 NAT 变更延迟至次日 04:00 才可见的问题）
+func UpdateInstanceInDailyCache(updated providers.Instance) error {
+	cache, err := LoadDailyCache()
+	if err != nil || cache == nil {
+		return err
+	}
+	found := false
+	for i := range cache.Instances {
+		if cache.Instances[i].ProviderID == updated.ProviderID && cache.Instances[i].ID == updated.ID {
+			if updated.IP != "" {
+				cache.Instances[i].IP = updated.IP
+			}
+			if updated.IPv4 != "" {
+				cache.Instances[i].IPv4 = updated.IPv4
+			}
+			if updated.SSHPort >= 0 {
+				cache.Instances[i].SSHPort = updated.SSHPort
+			}
+			if updated.PortCount >= 0 {
+				cache.Instances[i].PortCount = updated.PortCount
+			}
+			if updated.SSHPassword != "" {
+				cache.Instances[i].SSHPassword = updated.SSHPassword
+			}
+			if updated.RootPassword != "" {
+				cache.Instances[i].RootPassword = updated.RootPassword
+			}
+			cache.Instances[i].LastSyncedAt = time.Now().Format("2006-01-02 15:04:05")
+			found = true
+			break
+		}
+	}
+	if !found {
+		return nil
+	}
+	return SaveDailyCache(cache)
+}
+
+// RefreshInstanceInDailyCache re-fetches provider instances for providerID and updates instanceID (including ssh_port/port_count) in the daily cache.
+func RefreshInstanceInDailyCache(ctx context.Context, providerID, instanceID string) error {
+	p, ok := providers.Get(providerID)
+	if !ok {
+		return fmt.Errorf("provider %s not found", providerID)
+	}
+	im, ok := p.(providers.InstanceManager)
+	if !ok {
+		return fmt.Errorf("provider %s does not support ListInstances", providerID)
+	}
+	rCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	insts, err := im.ListInstances(rCtx)
+	if err != nil {
+		return err
+	}
+	for _, item := range insts {
+		if instanceID == "" || item.ID == instanceID {
+			if err := UpdateInstanceInDailyCache(item); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // SyncAllInstancesDaily 每日全量同步三大服务商资产（月流量、Root密码、IP、规格）
 // 核心原则：若某厂商登录失效或接口异常，绝不清空已有缓存，标记 is_stale 并保留历史数据！
 func SyncAllInstancesDaily(ctx context.Context, force bool) (*DailyInstancesCache, error) {

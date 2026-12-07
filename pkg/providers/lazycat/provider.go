@@ -1,9 +1,13 @@
 package lazycat
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -360,12 +364,24 @@ func (p *LazyCatProvider) AddPortMapping(ctx context.Context, instanceID string,
 	if instanceID == "" {
 		instanceID = p.defaultInst
 	}
-	pub, err := p.client.AddPortMapping(ctx, instanceID, privatePort, protocol, remark)
+	id, pub, err := p.client.AddPortMapping(ctx, instanceID, privatePort, protocol, remark)
 	if err != nil {
 		return nil, err
 	}
+	if id == 0 && pub > 0 {
+		if detail, derr := p.client.GetInstanceDetail(ctx, instanceID); derr == nil && detail != nil {
+			for _, m := range detail.PortMappings {
+				if m.PublicPort == pub && m.PrivatePort == privatePort {
+					id = m.ID
+					break
+				}
+			}
+		}
+	}
+	ClearEgressCache(instanceID)
 
 	return &providers.PortMapping{
+		ID:          id,
 		Protocol:    protocol,
 		PrivatePort: privatePort,
 		PublicPort:  pub,
@@ -378,7 +394,11 @@ func (p *LazyCatProvider) DeletePortMapping(ctx context.Context, instanceID stri
 	if instanceID == "" {
 		instanceID = p.defaultInst
 	}
-	return p.client.DeletePortMapping(ctx, instanceID, mappingID)
+	if err := p.client.DeletePortMapping(ctx, instanceID, mappingID); err != nil {
+		return err
+	}
+	ClearEgressCache(instanceID)
+	return nil
 }
 
 // SyncEgress 通过纯 Go 原生 WebSocket 终端触发小鸡家宽出口凭据巡检与 sing-box 热重载（后台 setsid + flock 防并发 + 短轮询抗 WS 抖动）
@@ -450,10 +470,49 @@ func (p *LazyCatProvider) SyncEgressForInstance(ctx context.Context, instanceID 
 		consecutiveErrors = 0
 		if strings.Contains(pollRes.Output, "IDLE") {
 			ClearEgressCache(instID)
+			go func(id string) {
+				notifyCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+				defer cancel()
+				NotifyVPNProbeResidentialRefresh(notifyCtx, id, "sync_egress")
+			}(instID)
 			return nil
 		}
 	}
 	return fmt.Errorf("sync egress timed out waiting for container script completion")
+}
+
+// NotifyVPNProbeResidentialRefresh 在家宽出口或端口变化后通知下游 vpn-probe 刷新家宽订阅与探测（未配置 VPN_PROBE_URL 时静默跳过）。
+func NotifyVPNProbeResidentialRefresh(ctx context.Context, instanceID, reason string) {
+	cfg := config.Get()
+	if cfg == nil || strings.TrimSpace(cfg.VPNProbeURL) == "" {
+		return
+	}
+	baseURL := strings.TrimRight(strings.TrimSpace(cfg.VPNProbeURL), "/")
+	endpoint := baseURL + "/api/monitor/residential/refresh?probe=true"
+	bodyBytes, _ := json.Marshal(map[string]string{
+		"source":      "vps-hub",
+		"instance_id": instanceID,
+		"reason":      reason,
+	})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(bodyBytes))
+	if err != nil {
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if tok := strings.TrimSpace(cfg.VPNProbeToken); tok != "" {
+		req.Header.Set("Authorization", "Bearer "+tok)
+	}
+	client := &http.Client{Timeout: 12 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		log.Printf("[LazyCat] Notify vpn-probe refresh failed (%s): %v", reason, err)
+		return
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	if resp.StatusCode >= 300 {
+		log.Printf("[LazyCat] Notify vpn-probe refresh returned HTTP %d (%s)", resp.StatusCode, reason)
+	}
 }
 
 // DoCheckin 执行懒猫云每日签到打卡并获取积分

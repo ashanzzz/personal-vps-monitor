@@ -44,6 +44,7 @@ type SingBoxNativeHealth struct {
 	Running        bool
 	Version        string
 	ServiceStatus  string
+	Mode           string `json:"mode,omitempty"`
 	ListeningPorts []int
 }
 
@@ -301,6 +302,8 @@ func ParseNativeHealth(out string) SingBoxNativeHealth {
 			if svcStartedRe.MatchString(h.ServiceStatus) {
 				h.Running = true
 			}
+		} else if strings.HasPrefix(line, "MODE:") {
+			h.Mode = strings.TrimSpace(strings.TrimPrefix(line, "MODE:"))
 		}
 	}
 	seen := map[int]bool{}
@@ -313,12 +316,16 @@ func ParseNativeHealth(out string) SingBoxNativeHealth {
 	return h
 }
 
-// BuildNativeHealthScript 构造探活脚本（ss / netstat 双兜底）。
+// BuildNativeHealthScript 构造探活脚本（动态探测 sing-box 二进制路径、服务模式与 ss/netstat 双兜底）。
 func BuildNativeHealthScript() string {
 	return strings.Join([]string{
-		"echo \"VER:$(/usr/local/bin/sing-box version 2>/dev/null | head -n1)\"",
-		"echo \"SVC:$(rc-service sing-box status 2>&1 | head -n1)\"",
-		"ss -tlnp 2>/dev/null || netstat -tlnp 2>/dev/null || true",
+		`SB_BIN=$(command -v sing-box 2>/dev/null || ([ -x /usr/bin/sing-box ] && echo /usr/bin/sing-box) || ([ -x /usr/local/bin/sing-box ] && echo /usr/local/bin/sing-box) || true)`,
+		`echo "VER:$(if [ -n "$SB_BIN" ]; then "$SB_BIN" version 2>/dev/null | head -n1; fi)"`,
+		`if [ -f /opt/lazycat-multi-egress/config.json ]; then echo "MODE:multi-egress"; elif [ -n "$SB_BIN" ]; then echo "MODE:native-singbox"; fi`,
+		`SVC_MULTI=$(rc-service lazycat-multi-egress status 2>&1 | head -n1)`,
+		`SVC_SB=$(rc-service sing-box status 2>&1 || systemctl is-active sing-box 2>&1 || true | head -n1)`,
+		`if echo "$SVC_MULTI" | grep -qiE "started|active|running"; then echo "SVC:$SVC_MULTI"; elif [ -n "$SVC_SB" ]; then echo "SVC:$SVC_SB"; else echo "SVC:$SVC_MULTI"; fi`,
+		`ss -tlnp 2>/dev/null || netstat -tlnp 2>/dev/null || true`,
 	}, "\n")
 }
 

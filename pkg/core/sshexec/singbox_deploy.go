@@ -45,6 +45,9 @@ func DeployNativeSingBox(ctx context.Context, inst *providers.Instance, req Nati
 	if inst == nil {
 		return nil, fmt.Errorf("instance is nil")
 	}
+	if err := checkMultiEgressGuard(ctx, inst); err != nil {
+		return nil, err
+	}
 	if req.ListenPort <= 0 || req.ListenPort > 65535 {
 		return nil, fmt.Errorf("listen_port must be within 1-65535")
 	}

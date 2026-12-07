@@ -37,6 +37,12 @@ type Config struct {
 	// 统一访问与开放 API 鉴权密钥
 	PublicReadToken    string `json:"public_read_token"`
 	PublicControlToken string `json:"public_control_token"`
+
+	// 懒猫直连 SSH 与跨服务刷新回调
+	LazyCatSSHKeyPath    string `json:"lazycat_ssh_key_path,omitempty"`
+	LazyCatExecTransport string `json:"lazycat_exec_transport,omitempty"` // auto | ssh | ws
+	VPNProbeURL          string `json:"vpn_probe_url,omitempty"`
+	VPNProbeToken        string `json:"vpn_probe_token,omitempty"`
 }
 
 type SavedTokens struct {
@@ -61,6 +67,16 @@ var (
 	Global   = &Config{}
 	globalMu sync.RWMutex
 )
+
+// Get 安全返回全局配置指针
+func Get() *Config {
+	globalMu.RLock()
+	defer globalMu.RUnlock()
+	if Global == nil {
+		return &Config{}
+	}
+	return Global
+}
 
 // GetToken 安全读取内存配置中的服务商 Token
 func GetProviderToken(providerID string) string {
@@ -202,10 +218,14 @@ func Load() *Config {
 		LazyCatProxyURL:    getEnv("LAZYCAT_PROXY_URL", ""),
 		TelegramBotToken:   getEnv("TELEGRAM_BOT_TOKEN", ""),
 		TelegramChatID:   getEnv("TELEGRAM_CHAT_ID", ""),
-		HTTPPort:           getEnv("VPS_HUB_HTTP_PORT", "3338"),
-		MCPPort:            getEnv("VPS_HUB_MCP_PORT", "3337"),
-		PublicReadToken:    getEnv("PUBLIC_READ_TOKEN", ""),
-		PublicControlToken: getEnv("PUBLIC_CONTROL_TOKEN", ""),
+		HTTPPort:             getEnv("VPS_HUB_HTTP_PORT", "3338"),
+		MCPPort:              getEnv("VPS_HUB_MCP_PORT", "3337"),
+		PublicReadToken:      getEnv("PUBLIC_READ_TOKEN", ""),
+		PublicControlToken:   getEnv("PUBLIC_CONTROL_TOKEN", ""),
+		LazyCatSSHKeyPath:    getEnv("LAZYCAT_SSH_KEY_PATH", ""),
+		LazyCatExecTransport: strings.ToLower(getEnv("LAZYCAT_EXEC_TRANSPORT", "auto")),
+		VPNProbeURL:          strings.TrimRight(getEnv("VPN_PROBE_URL", ""), "/"),
+		VPNProbeToken:        getEnv("VPN_PROBE_TOKEN", ""),
 	}
 
 	// 尝试从持久化 tokens.json 载入覆盖 (文件优先级高于旧环境变量)

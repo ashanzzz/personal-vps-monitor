@@ -12,9 +12,10 @@ func redactInstanceSecrets(in []providers.Instance) []providers.Instance {
 	out := make([]providers.Instance, len(in))
 	copy(out, in)
 	for i := range out {
-		out[i].HasPassword = out[i].SSHPassword != "" || out[i].RootPassword != ""
+		out[i].HasPassword = out[i].SSHPassword != "" || out[i].RootPassword != "" || out[i].SSHPrivateKey != ""
 		out[i].SSHPassword = ""
 		out[i].RootPassword = ""
+		out[i].SSHPrivateKey = ""
 	}
 	return out
 }

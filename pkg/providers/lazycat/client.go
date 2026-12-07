@@ -467,7 +467,7 @@ func (c *Client) BuyMarketListing(ctx context.Context, listingID int) error {
 	return err
 }
 
-func (c *Client) AddPortMapping(ctx context.Context, instanceID string, privatePort int, protocol, remark string) (int, error) {
+func (c *Client) AddPortMapping(ctx context.Context, instanceID string, privatePort int, protocol, remark string) (int, int, error) {
 	path := fmt.Sprintf("/instances/%s/ports", instanceID)
 	payload := map[string]interface{}{
 		"privatePort": privatePort,
@@ -479,16 +479,17 @@ func (c *Client) AddPortMapping(ctx context.Context, instanceID string, privateP
 
 	data, err := c.doRequest(ctx, "POST", path, payload)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 
 	var res struct {
 		Mapping struct {
+			ID         int `json:"id"`
 			PublicPort int `json:"publicPort"`
 		} `json:"mapping"`
 	}
 	_ = json.Unmarshal(data, &res)
-	return res.Mapping.PublicPort, nil
+	return res.Mapping.ID, res.Mapping.PublicPort, nil
 }
 
 func (c *Client) DeletePortMapping(ctx context.Context, instanceID string, mappingID int) error {

@@ -77,6 +77,9 @@ func ChangeProxyPort(ctx context.Context, inst *providers.Instance, oldPort, new
 	}
 
 	fillDefaults(inst)
+	if err := checkMultiEgressGuard(ctx, inst); err != nil {
+		return nil, err
+	}
 
 	// 先探查管理类型与 3x-ui 数据库路径
 	checkScript := `
@@ -220,6 +223,9 @@ func AddProxy(ctx context.Context, inst *providers.Instance, req AddProxyRequest
 	}
 
 	fillDefaults(inst)
+	if err := checkMultiEgressGuard(ctx, inst); err != nil {
+		return nil, err
+	}
 
 	if req.Protocol == "" {
 		req.Protocol = "vless"
@@ -424,6 +430,9 @@ func DeleteProxy(ctx context.Context, inst *providers.Instance, port int) error 
 	}
 
 	fillDefaults(inst)
+	if err := checkMultiEgressGuard(ctx, inst); err != nil {
+		return err
+	}
 
 	delScript := fmt.Sprintf(`
 DB_PATH=""

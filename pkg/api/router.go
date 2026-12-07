@@ -49,7 +49,7 @@ func NewRouter() http.Handler {
 	r.Use(SecurityMiddleware)
 	r.Use(middleware.Logger)
 	r.Use(middleware.Recoverer)
-	r.Use(timeoutExcept(45*time.Second, "/sse", "/message", "/api/lazycat/terminal/ws", "/api/lazycat/terminal/exec", "/api/lazycat/sync"))
+	r.Use(timeoutExcept(45*time.Second, "/sse", "/message", "/api/lazycat/terminal/ws", "/api/lazycat/terminal/exec", "/api/lazycat/sync", "/api/lazycat/ports/republish", "/api/lazycat/singbox/deploy", "/api/lazycat/singbox/health", "/api/instances/"))
 
 	r.Get("/health", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

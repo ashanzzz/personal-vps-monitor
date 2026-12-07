@@ -370,12 +370,15 @@ func RequireAuthMiddleware(next http.Handler) http.Handler {
 			return
 		}
 
-		// 只读角色权限拦截：若凭证角色为 read，仅允许 GET、HEAD、OPTIONS 等安全幂等方法，且严格禁止进入终端控制台
+		// 只读角色权限拦截：若凭证角色为 read，仅允许 GET、HEAD、OPTIONS 等安全幂等方法，且严格禁止进入终端控制台或 MCP 管理通道
 		if ident.Role == "read" {
-			if strings.Contains(r.URL.Path, "/terminal") || (r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions) {
+			if strings.Contains(r.URL.Path, "/terminal") ||
+				strings.HasPrefix(r.URL.Path, "/sse") ||
+				strings.HasPrefix(r.URL.Path, "/message") ||
+				(r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions) {
 				respondJSON(w, http.StatusForbidden, map[string]interface{}{
 					"error":  "forbidden",
-					"detail": "权限不足：当前凭据为只读权限 (PUBLIC_READ_TOKEN)，禁止执行写操作或进入终端控制台",
+					"detail": "权限不足：当前凭据为只读权限 (PUBLIC_READ_TOKEN)，禁止执行写操作、访问 MCP 或进入终端控制台",
 				})
 				return
 			}

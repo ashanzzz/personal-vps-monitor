@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -41,8 +42,9 @@ func handleInstanceSSHExec(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req struct {
-		Command    string `json:"command"`
-		TimeoutSec int    `json:"timeout_sec"`
+		Command       string `json:"command"`
+		TimeoutSec    int    `json:"timeout_sec"`
+		ExecTransport string `json:"exec_transport"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		respondJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body: " + err.Error()})
@@ -54,7 +56,13 @@ func handleInstanceSSHExec(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	res, _, err := sshexec.RunCommandWithAudit(r.Context(), "rest_api", id, req.Command, req.TimeoutSec)
+	transport, err := sshexec.NormalizeExecTransport(req.ExecTransport)
+	if err != nil {
+		respondJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+
+	res, _, err := sshexec.RunCommandWithTransportAudit(r.Context(), "rest_api", id, req.Command, req.TimeoutSec, transport)
 	if err != nil {
 		respondJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
@@ -66,9 +74,10 @@ func handleInstanceSSHExec(w http.ResponseWriter, r *http.Request) {
 // POST /api/instances/exec-by-ip
 func handleInstanceSSHExecByIP(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		IP         string `json:"ip"`
-		Command    string `json:"command"`
-		TimeoutSec int    `json:"timeout_sec"`
+		IP            string `json:"ip"`
+		Command       string `json:"command"`
+		TimeoutSec    int    `json:"timeout_sec"`
+		ExecTransport string `json:"exec_transport"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		respondJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body: " + err.Error()})
@@ -89,7 +98,13 @@ func handleInstanceSSHExecByIP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	res, _, err := sshexec.RunCommandWithAudit(r.Context(), "rest_api", ip, req.Command, req.TimeoutSec)
+	transport, err := sshexec.NormalizeExecTransport(req.ExecTransport)
+	if err != nil {
+		respondJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+
+	res, _, err := sshexec.RunCommandWithTransportAudit(r.Context(), "rest_api", ip, req.Command, req.TimeoutSec, transport)
 	if err != nil {
 		respondJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
@@ -182,7 +197,11 @@ func handleInstanceChangeProxyPort(w http.ResponseWriter, r *http.Request) {
 
 	res, err := sshexec.ChangeProxyPortWithAudit(r.Context(), "rest_api", id, oldPort, req.NewPort)
 	if err != nil {
-		respondJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		status := http.StatusInternalServerError
+		if errors.Is(err, sshexec.ErrResidentialMultiEgressProtected) {
+			status = http.StatusConflict
+		}
+		respondJSON(w, status, map[string]string{"error": err.Error()})
 		return
 	}
 
@@ -210,7 +229,11 @@ func handleInstanceAddProxy(w http.ResponseWriter, r *http.Request) {
 
 	res, err := sshexec.AddProxyWithAudit(r.Context(), "rest_api", id, req)
 	if err != nil {
-		respondJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		status := http.StatusInternalServerError
+		if errors.Is(err, sshexec.ErrResidentialMultiEgressProtected) {
+			status = http.StatusConflict
+		}
+		respondJSON(w, status, map[string]string{"error": err.Error()})
 		return
 	}
 
@@ -229,7 +252,11 @@ func handleInstanceDeleteProxy(w http.ResponseWriter, r *http.Request) {
 
 	err = sshexec.DeleteProxyWithAudit(r.Context(), "rest_api", id, port)
 	if err != nil {
-		respondJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		status := http.StatusInternalServerError
+		if errors.Is(err, sshexec.ErrResidentialMultiEgressProtected) {
+			status = http.StatusConflict
+		}
+		respondJSON(w, status, map[string]string{"error": err.Error()})
 		return
 	}
 

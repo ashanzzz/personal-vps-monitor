@@ -1,7 +1,9 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -147,8 +149,15 @@ func handleLazyCatAddPort(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	go func(instID string) {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		_ = store.RefreshInstanceInDailyCache(ctx, "lazycat", instID)
+	}(req.InstanceID)
+
 	respondJSON(w, http.StatusOK, map[string]interface{}{
 		"status":       "success",
+		"id":           mapping.ID,
 		"public_port":  mapping.PublicPort,
 		"private_port": req.PrivatePort,
 		"protocol":     req.Protocol,
@@ -177,6 +186,12 @@ func handleLazyCatDeletePort(w http.ResponseWriter, r *http.Request) {
 		respondJSON(w, http.StatusInternalServerError, map[string]string{"error": "删除端口映射失败: " + err.Error()})
 		return
 	}
+
+	go func(id string) {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		_ = store.RefreshInstanceInDailyCache(ctx, "lazycat", id)
+	}(instID)
 
 	respondJSON(w, http.StatusOK, map[string]string{
 		"status":  "success",
@@ -438,6 +453,14 @@ func handleLazyCatPortRepublish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	lazycat.ClearEgressCache(req.InstanceID)
+	go func(id string) {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		_ = store.RefreshInstanceInDailyCache(ctx, "lazycat", id)
+		lazycat.NotifyVPNProbeResidentialRefresh(ctx, id, "port_republish")
+	}(req.InstanceID)
+
 	respondJSON(w, http.StatusOK, map[string]interface{}{
 		"status":          "ok",
 		"instance_id":     req.InstanceID,
@@ -479,7 +502,11 @@ func handleLazyCatSingBoxDeploy(w http.ResponseWriter, r *http.Request) {
 		Remark:     req.Remark,
 	})
 	if err != nil {
-		respondJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		status := http.StatusInternalServerError
+		if errors.Is(err, sshexec.ErrResidentialMultiEgressProtected) {
+			status = http.StatusConflict
+		}
+		respondJSON(w, status, map[string]string{"error": err.Error()})
 		return
 	}
 	respondJSON(w, http.StatusOK, res)
