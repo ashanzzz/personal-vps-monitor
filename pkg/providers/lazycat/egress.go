@@ -375,12 +375,17 @@ func (c *Client) GetEnrichedEgressNodes(ctx context.Context, instanceID string, 
 		}
 	}
 
+	multiPubPort := privToPub[10020]
 	for i := range nodes {
 		nodes[i].HostIP = hostIP
 		if pubPort, ok := privToPub[nodes[i].PrivatePort]; ok && pubPort > 0 {
 			nodes[i].PublicPort = pubPort
 			nodes[i].Mapped = true
 			nodes[i].VLESSUrl = nodes[i].BuildVLESSURL(hostIP, pubPort)
+		} else if multiPubPort > 0 {
+			nodes[i].PublicPort = multiPubPort
+			nodes[i].Mapped = true
+			nodes[i].VLESSUrl = nodes[i].BuildVLESSURL(hostIP, multiPubPort)
 		}
 	}
 	sortEgressNodesByPriority(nodes)
