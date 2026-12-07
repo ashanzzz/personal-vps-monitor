@@ -2,6 +2,7 @@ package sshexec
 
 import (
 	"context"
+	"crypto/ecdh"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -75,13 +76,15 @@ if [ -f /etc/sing-box/config.json ]; then
   cat /etc/sing-box/config.json
   echo ""
 fi
-for c in $(docker ps --format '{{.Names}}' 2>/dev/null); do
-  if [ "$c" = "sb-ss" ] || [ "$c" = "sing-box" ] || [ "$c" = "ss1" ]; then
-    echo ""
-    echo "FILE:docker-$c"
-    docker exec "$c" cat /etc/sing-box/config.json 2>/dev/null || docker exec "$c" cat /cfg.json 2>/dev/null || true
-    echo ""
-  fi
+docker ps --format '{{.Names}}|{{.Image}}' 2>/dev/null | while IFS='|' read -r c img; do
+  case "$img:$c" in
+    *sing-box*|*:sb-*|*:sing-box|*:ss1)
+      echo ""
+      echo "FILE:docker-$c"
+      (cat "/opt/$c/config.json" 2>/dev/null || docker exec "$c" cat /etc/sing-box/config.json 2>/dev/null || docker exec "$c" cat /cfg.json 2>/dev/null || true)
+      echo ""
+      ;;
+  esac
 done
 
 echo "=== XRAY_CFG ==="
@@ -497,9 +500,13 @@ func parseSingBoxInbounds(content string, listeningPorts map[int]bool) []ProxyIn
 					Enabled    bool   `json:"enabled"`
 					ServerName string `json:"server_name"`
 					Reality    struct {
-						Enabled   bool   `json:"enabled"`
-						PublicKey string `json:"public_key"`
-						ShortID   string `json:"short_id"`
+						Enabled    bool            `json:"enabled"`
+						PrivateKey string          `json:"private_key"`
+						PublicKey  string          `json:"public_key"`
+						ShortID    json.RawMessage `json:"short_id"`
+						Handshake  struct {
+							Server string `json:"server"`
+						} `json:"handshake"`
 					} `json:"reality"`
 				} `json:"tls"`
 				Transport struct {
@@ -539,8 +546,14 @@ func parseSingBoxInbounds(content string, listeningPorts map[int]bool) []ProxyIn
 				if in.TLS.Reality.Enabled {
 					info.Security = "reality"
 					info.SNI = in.TLS.ServerName
-					info.PublicKey = in.TLS.Reality.PublicKey
-					info.ShortID = in.TLS.Reality.ShortID
+					if info.SNI == "" {
+						info.SNI = in.TLS.Reality.Handshake.Server
+					}
+					info.PublicKey = strings.TrimSpace(in.TLS.Reality.PublicKey)
+					if info.PublicKey == "" && in.TLS.Reality.PrivateKey != "" {
+						info.PublicKey = deriveRealityPublicKey(in.TLS.Reality.PrivateKey)
+					}
+					info.ShortID = parseFirstStringOrSlice(in.TLS.Reality.ShortID)
 				} else if in.TLS.Enabled {
 					info.Security = "tls"
 					info.SNI = in.TLS.ServerName
@@ -721,6 +734,52 @@ func GenerateProxyLink(p *ProxyInfo, ip, hostName string) string {
 		if p.Method != "" && p.Password != "" {
 			userinfo := base64.StdEncoding.EncodeToString([]byte(fmt.Sprintf("%s:%s", p.Method, p.Password)))
 			return fmt.Sprintf("ss://%s@%s:%d#%s", userinfo, ip, p.Port, url.PathEscape(name))
+		}
+	}
+	return ""
+}
+
+func deriveRealityPublicKey(privateKey string) string {
+	privStr := strings.TrimSpace(privateKey)
+	if privStr == "" {
+		return ""
+	}
+	curve := ecdh.X25519()
+	for _, enc := range []*base64.Encoding{
+		base64.RawURLEncoding,
+		base64.URLEncoding,
+		base64.RawStdEncoding,
+		base64.StdEncoding,
+	} {
+		if b, err := enc.DecodeString(privStr); err == nil && len(b) == 32 {
+			if key, kErr := curve.NewPrivateKey(b); kErr == nil {
+				return base64.RawURLEncoding.EncodeToString(key.PublicKey().Bytes())
+			}
+		}
+	}
+	return ""
+}
+
+func parseFirstStringOrSlice(raw json.RawMessage) string {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return ""
+	}
+	if strings.HasPrefix(trimmed, `"`) {
+		var s string
+		if err := json.Unmarshal([]byte(trimmed), &s); err == nil {
+			return strings.TrimSpace(s)
+		}
+		return ""
+	}
+	if strings.HasPrefix(trimmed, "[") {
+		var arr []string
+		if err := json.Unmarshal([]byte(trimmed), &arr); err == nil {
+			for _, item := range arr {
+				if strings.TrimSpace(item) != "" {
+					return strings.TrimSpace(item)
+				}
+			}
 		}
 	}
 	return ""

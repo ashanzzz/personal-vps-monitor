@@ -3,6 +3,7 @@ package sshexec
 import (
 	"context"
 	"encoding/base64"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -211,6 +212,43 @@ FILE:/etc/sing-box/config.json
 	}
 	if res.Proxies[1].PublicPort != 0 || res.Proxies[1].Link != "" {
 		t.Errorf("unmapped NAT inbound must not emit private port link, got port=%d link=%q", res.Proxies[1].PublicPort, res.Proxies[1].Link)
+	}
+}
+
+func TestParseSingBoxInbounds_ShortIDArrayAndPrivateKeyDerivation(t *testing.T) {
+	priv, pub, sid, err := GenerateRealityKeyPair()
+	if err != nil {
+		t.Fatalf("generate reality keypair: %v", err)
+	}
+	raw := fmt.Sprintf(`=== SING_BOX_CFG ===
+FILE:docker-sb-lax
+{
+  "inbounds": [
+    {
+      "type": "vless",
+      "tag": "vless-reality",
+      "listen": "::",
+      "listen_port": 36564,
+      "users": [{"uuid": "bbe1e489-a372-47f1-8f65-41aa93118bd5", "flow": "xtls-rprx-vision"}],
+      "tls": {
+        "enabled": true,
+        "server_name": "aws.amazon.com",
+        "reality": {
+          "enabled": true,
+          "private_key": %q,
+          "short_id": [%q]
+        }
+      }
+    }
+  ]
+}`, priv, sid)
+	res := parseInspectOutputWithNAT(&providers.Instance{ID: "13483", Name: "US-ACCK", IP: "38.175.222.44"}, raw, nil)
+	if len(res.Proxies) != 1 {
+		t.Fatalf("expected 1 proxy, got %d (%+v)", len(res.Proxies), res.Proxies)
+	}
+	p := res.Proxies[0]
+	if p.Port != 36564 || p.PublicKey != pub || p.ShortID != sid {
+		t.Fatalf("unexpected parsed proxy: %+v (want pub=%q sid=%q)", p, pub, sid)
 	}
 }
 
